@@ -423,3 +423,53 @@ fn a_garbled_timestamp_before_an_uncompressed_position() {
     // Too short for the new branch: nothing panics.
     assert!(!matches!(lenient("@R30549z").data, Data::Position(_)));
 }
+
+#[test]
+fn kenwood_object_with_blanked_longitude_decimal() {
+    let mut frame = vec![
+        130, 160, 150, 96, 96, 106, 96, 154, 96, 168, 144, 134, 64, 226, 174, 146, 136, 138, 98, 64, 98, 174, 146, 136, 138, 100, 64, 99,
+        3, 240,
+    ];
+    let information = b";Google   *400195z513 .  N/000 7  5W.Google 6PS\r";
+    frame.extend_from_slice(information);
+
+    let packet = Packet::decode_ax25(&frame, ParseOptions::LENIENT).unwrap();
+    assert_eq!(packet.information, information);
+    let Data::Object(report) = packet.data else {
+        panic!("expected an object report, got {:?}", packet.diagnostics);
+    };
+    assert_eq!(report.name, "Google");
+    assert_eq!(report.fields.position, Position { latitude: 51.5, longitude: -0.5, ambiguity: 4 });
+    assert!(packet.diagnostics.iter().any(|d| d.code == Code::NonstandardLongitudeAmbiguity && d.severity == Severity::Warning));
+
+    let options = ParseOptions::LENIENT.without(Code::NonstandardLongitudeAmbiguity);
+    let rejected = Packet::decode_ax25(&frame, options).unwrap();
+    assert!(matches!(rejected.data, Data::Unrecognized(_)));
+    assert!(rejected.diagnostics.iter().any(|d| d.code == Code::NonstandardLongitudeAmbiguity && d.severity == Severity::Error));
+}
+
+#[test]
+fn nonstandard_longitude_blanks_at_each_ambiguity_level() {
+    for (coordinates, expected) in [
+        ("5132.4 N/00037. 5W.", Position { latitude: 51.0 + 32.5 / 60.0, longitude: -37.5 / 60.0, ambiguity: 2 }),
+        ("5132.  N/00037  5W.", Position { latitude: 51.0 + 32.5 / 60.0, longitude: -37.5 / 60.0, ambiguity: 2 }),
+        ("513 .  N/000 7  5W.", Position { latitude: 51.5, longitude: -0.5, ambiguity: 4 }),
+        ("51  .  N/000 7  5W.", Position { latitude: 51.5, longitude: -0.5, ambiguity: 4 }),
+    ] {
+        let frame = format!("M0THC>APK005:!{coordinates}");
+        let packet = Packet::decode_tnc2(frame.as_bytes(), ParseOptions::LENIENT).unwrap();
+        let Data::Position(report) = packet.data else {
+            panic!("{coordinates}: {:?}", packet.diagnostics);
+        };
+        assert_eq!(report.fields.position, expected, "{coordinates}");
+        assert!(packet.diagnostics.iter().any(|d| d.code == Code::NonstandardLongitudeAmbiguity));
+        let strict = Packet::decode_tnc2(frame.as_bytes(), ParseOptions::STRICT).unwrap();
+        assert!(matches!(strict.data, Data::Unrecognized(_)), "{coordinates}");
+    }
+
+    for coordinates in ["5132.45N/00037. 5W.", "51  .  N/00  7  5W."] {
+        let frame = format!("M0THC>APK005:!{coordinates}");
+        let packet = Packet::decode_tnc2(frame.as_bytes(), ParseOptions::LENIENT).unwrap();
+        assert!(matches!(packet.data, Data::Unrecognized(_)), "{coordinates}");
+    }
+}

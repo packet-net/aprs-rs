@@ -73,6 +73,21 @@ fn uncompressed(ctx: &mut Context, bytes: &[u8], offset: usize) -> Option<Decode
         ctx.error(Code::InvalidLatitude, "the latitude is not DDMM.hh with N or S (APRS12c ch. 6)", Some(offset));
         return None;
     }
+    // Some Kenwood reports blank longitude columns that are significant at the
+    // latitude's ambiguity level. Use a box wide enough to cover both axes.
+    const LON_DIGITS: [usize; 4] = [7, 6, 4, 3];
+    let blanked_decimal = lon[5] == b' ' && ambiguity > 0;
+    let mut longitude_ambiguity = ambiguity;
+    if ambiguity > 0 {
+        for (i, &column) in LON_DIGITS.iter().enumerate().skip(usize::from(ambiguity)) {
+            if lon[column] == b' ' {
+                longitude_ambiguity = (i + 1) as u8;
+            }
+        }
+    }
+    let nonstandard_ambiguity = blanked_decimal || longitude_ambiguity > ambiguity;
+    ambiguity = longitude_ambiguity;
+    let lat_ignored = &LAT_DIGITS[..ambiguity as usize];
     // An ambiguous position is the centre of the area it covers (interpretations.md).
     let half_box = [0.0, 0.05, 0.5, 5.0, 30.0][ambiguity as usize];
     let digit = |b: &[u8], i: usize, ignored: &[usize]| if ignored.contains(&i) || b[i] == b' ' { 0.0 } else { f64::from(b[i] - b'0') };
@@ -82,7 +97,7 @@ fn uncompressed(ctx: &mut Context, bytes: &[u8], offset: usize) -> Option<Decode
         + digit(lat, 5, lat_ignored) / 10.0
         + digit(lat, 6, lat_ignored) / 100.0
         + half_box;
-    if lat_min >= 60.0 {
+    if lat_min >= 60.0 || lat[2] > b'5' {
         ctx.error(Code::InvalidLatitude, "the latitude minutes are 60 or more", Some(offset));
         return None;
     }
@@ -115,9 +130,8 @@ fn uncompressed(ctx: &mut Context, bytes: &[u8], offset: usize) -> Option<Decode
     }
 
     // The latitude's ambiguity applies to the longitude: those digits are ignored, whatever they are.
-    const LON_DIGITS: [usize; 4] = [7, 6, 4, 3];
     let lon_ignored = &LON_DIGITS[..ambiguity as usize];
-    let lon_ok = lon[5] == b'.'
+    let lon_ok = (lon[5] == b'.' || blanked_decimal)
         && (0..3).all(|i| lon[i].is_ascii_digit())
         && [3, 4, 6, 7].iter().all(|&i| lon[i].is_ascii_digit() || (lon[i] == b' ' && lon_ignored.contains(&i)));
     if !lon_ok {
@@ -154,6 +168,11 @@ fn uncompressed(ctx: &mut Context, bytes: &[u8], offset: usize) -> Option<Decode
     };
 
     let symbol = symbol(ctx, bytes[8], bytes[18], offset + 8, offset + 18, false)?;
+    if nonstandard_ambiguity
+        && !ctx.tolerate(Code::NonstandardLongitudeAmbiguity, "longitude blanks fall outside the latitude ambiguity", Some(offset + 9))
+    {
+        return None;
+    }
     Some(Decoded {
         position: Position {
             latitude: if north { latitude } else { -latitude },

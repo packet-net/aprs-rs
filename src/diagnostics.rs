@@ -166,6 +166,8 @@ pub enum Code {
     /// that is empty or holds a space or a control character, or a value that holds a control
     /// character (APRS12c ch. 15).
     FreeTextCapabilities,
+    /// Longitude blanks fall outside the latitude ambiguity.
+    NonstandardLongitudeAmbiguity,
 }
 
 impl Code {
@@ -236,6 +238,7 @@ impl Code {
         Code::InvalidAddresseeCharacters,
         Code::LetterGroupBulletin,
         Code::FreeTextCapabilities,
+        Code::NonstandardLongitudeAmbiguity,
     ];
 
     /// The code's id in the conformance vectors, e.g. `lowercase-hemisphere`.
@@ -306,6 +309,7 @@ impl Code {
             Code::InvalidAddresseeCharacters => "invalid-addressee-characters",
             Code::LetterGroupBulletin => "letter-group-bulletin",
             Code::FreeTextCapabilities => "free-text-capabilities",
+            Code::NonstandardLongitudeAmbiguity => "nonstandard-longitude-ambiguity",
         }
     }
 
@@ -346,6 +350,7 @@ impl Code {
                 | Code::InvalidAddresseeCharacters
                 | Code::LetterGroupBulletin
                 | Code::FreeTextCapabilities
+                | Code::NonstandardLongitudeAmbiguity
         )
     }
 
